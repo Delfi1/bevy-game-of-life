@@ -1,0 +1,15 @@
+[package]
+name = "GameOfLife"
+version = "0.1.0"
+edition = "2024"
+authors = ["Delfi"]
+
+[profile.release]
+lto = true
+opt-level = 3
+codegen-units = 1
+incremental = false
+debug = false
+
+[dependencies]
+bevy = "0.18.*"
