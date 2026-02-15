@@ -1,5 +1,6 @@
 use bevy::{
     core_pipeline::tonemapping::*,
+    diagnostic::*,
     input::{common_conditions::*, mouse::*},
     platform::collections::*,
     post_process::bloom::*,
@@ -186,11 +187,39 @@ fn setup(
             ..default()
         },
     ));
+
+    commands.spawn((
+        DebugText {},
+        Node {
+            margin: UiRect::all(Val::Px(12.0)),
+            position_type: PositionType::Absolute,
+            top: Val::Px(5.0),
+            right: Val::Px(5.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.0, 0.5, 0.0)),
+        Text::default(),
+        TextFont {
+            font_size: 10.0,
+            ..default()
+        },
+    ));
 }
 
 fn update(mut commands: Commands, mut cells_data: ResMut<CellsData>) {
     cells_data.update(&mut commands);
     cells_data.despawn_all(&mut commands);
+}
+
+fn global_mouse(window: &Window, camera: &Camera, transform: &GlobalTransform) -> Option<Vec2> {
+    let position = window.cursor_position()?;
+    let cursor = camera.viewport_to_world_2d(&transform, position).ok()?;
+
+    Some(cursor)
+}
+
+fn global_cell(pos: Vec2) -> IVec2 {
+    (pos.sub(CELL_SIZE / 2.0) / CELL_SIZE).ceil().as_ivec2()
 }
 
 fn left_click(
@@ -200,14 +229,10 @@ fn left_click(
     mut cells_data: ResMut<CellsData>,
 ) {
     let (camera, transform) = camera.into_inner();
-    let Some(position) = window.cursor_position() else {
+    let Some(global_mouse) = global_mouse(&window, &camera, &transform) else {
         return;
     };
-
-    let Ok(cursor) = camera.viewport_to_world_2d(&transform, position) else {
-        return;
-    };
-    let global = (cursor.sub(CELL_SIZE / 2.0) / CELL_SIZE).ceil().as_ivec2();
+    let global = global_cell(global_mouse);
 
     if cells_data.cells.contains_key(&global) {
         cells_data.remove(global);
@@ -393,9 +418,58 @@ fn switch_fullscreen(mut window: Single<Mut<Window>, With<PrimaryWindow>>) {
     };
 }
 
+#[derive(Component)]
+pub struct DebugText;
+
+fn update_debug(
+    camera: Single<(Ref<Camera>, Ref<GlobalTransform>, Ref<Projection>)>,
+    window: Single<Ref<Window>, With<PrimaryWindow>>,
+    mut text: Single<Mut<Text>, With<DebugText>>,
+    mut latest_mouse: Local<Option<IVec2>>,
+    diagnostics: Res<DiagnosticsStore>,
+    cells_data: Res<CellsData>,
+) {
+    let Some(fps_diagnostic) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FPS) else {
+        return;
+    };
+
+    let Some(fps) = fps_diagnostic.average().and_then(|v| Some(v as u32)) else {
+        return;
+    };
+
+    let cells = cells_data.cells.len();
+
+    if let Some(global_mouse) = global_mouse(&window, &camera.0, &camera.1) {
+        let global = global_cell(global_mouse);
+        *latest_mouse = Some(global);
+    }
+
+    let scale = 1.0 / camera_scale(&camera.2);
+
+    let ct = global_cell(camera.1.translation().xy());
+    let c_pos = format!("{} {}", ct.x, ct.y);
+    let mouse = match *latest_mouse {
+        Some(v) => format!("{} {}", v.x, v.y),
+        None => String::from("None"),
+    };
+
+    let freq = TICK * cells_data.time_scale;
+
+    text.0 = format!(
+        "Debug:\nFPS: {}\nCells: {}\nPosition: {}\nMouse: {}\nScale: x{}\nFrequency: {}/sec\n",
+        fps, cells, c_pos, mouse, scale, freq
+    );
+}
+
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        .add_plugins((
+            DefaultPlugins,
+            FrameTimeDiagnosticsPlugin {
+                max_history_length: 8,
+                ..default()
+            },
+        ))
         .add_systems(PostStartup, setup)
         .add_systems(FixedUpdate, update)
         .add_systems(
@@ -409,8 +483,8 @@ fn main() {
                 add_tick.run_if(input_just_pressed(KeyCode::Enter)),
                 scale_time,
                 camera_controls,
-            )
-                .chain(),
+                update_debug,
+            ),
         )
         .run();
 }
