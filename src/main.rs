@@ -16,10 +16,13 @@ pub const CELL_SIZE: f32 = 20.0;
 pub const CELL_SCALE: f32 = 0.9;
 
 pub const CLEAR_COLOR: Color = Color::BLACK;
-pub const CELL_COLOR: Color = Color::hsl(263.08, 1.0, 0.7); // hsl(263.08, 100%, 43.33%)
+pub const CELL_COLOR: Color = Color::hsl(263.08, 1.0, 0.7);
 
-pub const TIME_SCALE: f64 = 16.0;
-pub const VIEW_SCALE: f32 = 32.0;
+pub const TIME_SCALE_MN: f64 = 4.0;
+pub const TIME_SCALE_MX: f64 = 128.0;
+
+pub const VIEW_SCALE_MN: f32 = 16.0;
+pub const VIEW_SCALE_MX: f32 = 64.0;
 
 /// Tick time in seconds
 pub const TICK: f64 = 0.5;
@@ -266,7 +269,9 @@ fn scale_time(
     if !updated {
         return;
     }
-    cells_data.time_scale = cells_data.time_scale.clamp(1.0 / TIME_SCALE, TIME_SCALE);
+    cells_data.time_scale = cells_data
+        .time_scale
+        .clamp(1.0 / TIME_SCALE_MN, TIME_SCALE_MX);
 
     commands.insert_resource(Time::<Fixed>::from_seconds(TICK / cells_data.time_scale));
 }
@@ -288,11 +293,11 @@ fn camera_controls(
     time: Res<Time>,
 
     // Pan camera data
-    window: Single<(Entity, Mut<Window>), With<PrimaryWindow>>,
+    window: Single<(Entity, Ref<Window>), With<PrimaryWindow>>,
     mut last_pos: Local<Option<Vec2>>,
 ) {
     let (mut transform, global, camera, mut projection) = camera.into_inner();
-    let (window_entity, mut window) = window.into_inner();
+    let (window_entity, window) = window.into_inner();
 
     let Some(current) = window.cursor_position() else {
         return;
@@ -325,23 +330,15 @@ fn camera_controls(
     }
 
     // Zoom movement
-    let dy = wheel_input.delta.y;
+    let zoom = wheel_input.delta.y / 2.0;
 
-    if dy != 0.0 {
-        let zoom = match dy < 0.0 {
-            true => -dy * 2.0,
-            false => 1.0 / (dy * 2.0),
-        };
-
+    if zoom != 0.0 {
         let prev_scale = current_scale;
-        let new_scale = (prev_scale * zoom).clamp(1.0 / VIEW_SCALE, VIEW_SCALE);
+        let new_scale = (prev_scale - zoom).clamp(1.0 / VIEW_SCALE_MN, VIEW_SCALE_MX);
 
         if prev_scale != new_scale {
             set_camera_scale(&mut projection, new_scale);
             transform.translation = Vec3::from((global_pos, 0.0));
-
-            let middle = Vec2::new(window.width() / 2.0, window.height() / 2.0);
-            window.set_cursor_position(Some(middle));
         }
     }
 
@@ -456,7 +453,7 @@ fn update_debug(
     let freq = TICK * cells_data.time_scale;
 
     text.0 = format!(
-        "Debug:\nFPS: {}\nCells: {}\nPosition: {}\nMouse: {}\nScale: x{}\nFrequency: {}/sec\n",
+        "Debug:\nFPS: {}\nCells: {}\nPosition: {}\nMouse: {}\nScale: x{:.3}\nFrequency: {}/sec\n",
         fps, cells, c_pos, mouse, scale, freq
     );
 }
@@ -482,9 +479,9 @@ fn main() {
                 fill_space.run_if(input_just_pressed(KeyCode::KeyF)),
                 add_tick.run_if(input_just_pressed(KeyCode::Enter)),
                 scale_time,
-                camera_controls,
                 update_debug,
             ),
         )
+        .add_systems(PostUpdate, camera_controls)
         .run();
 }
